@@ -92,6 +92,7 @@ summary{cursor:pointer;color:var(--accent);font-size:13.5px}
 pre{background:var(--soft);padding:10px;border-radius:8px;overflow:auto;font-size:12px;max-height:360px}
 .muted{color:var(--muted)}
 .loading{opacity:.55;pointer-events:none}
+#lpTab input{min-width:110px}#lpTab select{width:250px}#lpTab td:first-child{white-space:normal}
 @media (max-width:600px){.grid{grid-template-columns:1fr 1fr}.tile .v{font-size:18px}.compare{grid-template-columns:1fr}}
 </style>
 </head>
@@ -169,6 +170,29 @@ pre{background:var(--soft);padding:10px;border-radius:8px;overflow:auto;font-siz
     <div id="detalhes"></div>
     <details><summary>Ver dados técnicos (JSON enviado e recebido)</summary><pre id="jsonTec"></pre></details>
   </section>
+  <section class="card" id="secLP">
+    <h2>IRPJ e CSLL no Lucro Presumido · acréscimo da LC 224/2025</h2>
+    <div class="notice info">Desde 2026 o percentual de presunção sobe 10% (ex.: 8% vira 8,8%; 32% vira 35,2%) só sobre a receita bruta que passar de R$ 5 milhões no ano (R$ 1,25 milhão por trimestre; o que sobrar do limite passa para os trimestres seguintes e o 4º trimestre acerta o ano). IRPJ desde janeiro/2026; CSLL desde abril/2026. Base: LC 224/2025, IN RFB 2.305/2025 (arts. 14 e 15, redação da IN RFB 2.306/2026).</div>
+    <div class="grid" style="margin-bottom:12px">
+      <div><label for="lpAno">Ano-calendário</label><select id="lpAno"><option value="2026">2026</option><option value="2027" selected>2027</option><option value="2028">2028 em diante</option></select></div>
+      <div style="grid-column:span 3"><label>Trimestres em atividade</label><div class="row" id="lpAtivos">
+        <label class="check"><input type="checkbox" checked> 1º</label><label class="check"><input type="checkbox" checked> 2º</label>
+        <label class="check"><input type="checkbox" checked> 3º</label><label class="check"><input type="checkbox" checked> 4º</label></div>
+        <div class="hint">Desmarque os trimestres antes do início ou depois do encerramento: o limite anual fica proporcional.</div></div>
+    </div>
+    <div class="tbl"><table id="lpTab">
+      <thead><tr><th>Atividade (receita bruta, R$)</th><th>1º tri</th><th>2º tri</th><th>3º tri</th><th>4º tri</th><th></th></tr></thead>
+      <tbody></tbody>
+      <tfoot><tr><td style="font-weight:400"><span class="muted">Receitas financeiras, ganhos de capital e demais receitas (entram inteiras na base, fora do limite)</span></td>
+        <td><input type="number" step="0.01" min="0" class="lpOutra"></td><td><input type="number" step="0.01" min="0" class="lpOutra"></td>
+        <td><input type="number" step="0.01" min="0" class="lpOutra"></td><td><input type="number" step="0.01" min="0" class="lpOutra"></td><td></td></tr></tfoot>
+    </table></div>
+    <div class="row" style="margin-top:10px">
+      <button type="button" id="lpAdd">+ Adicionar atividade</button>
+      <button class="primary" type="button" id="lpCalc">Calcular IRPJ e CSLL</button>
+    </div>
+    <div id="lpRes" style="margin-top:14px"></div>
+  </section>
 </main>
 
 <template id="tplItem">
@@ -203,6 +227,7 @@ pre{background:var(--soft);padding:10px;border-radius:8px;overflow:auto;font-siz
   </div>
 </template>
 
+<script src="lucro-presumido.js"></script>
 <script>
 const API = 'calculadora';
 const $ = s => document.querySelector(s);
@@ -656,7 +681,7 @@ function mostrarResultado(entrada, res, ok, notas){
           <div class="s">CBS R$ ${fmt(vCBS)} · IBS R$ ${fmt(vIBS)}${vIS?' · IS R$ '+fmt(vIS):''}</div>
           <div class="s">${valor? fmtPct((novo/valor*100).toFixed(2))+' do valor dos itens' : ''} · diferença <b class="${dif>0?'up':'down'}">${dif>0?'+':''}R$ ${fmt(dif)}</b></div></div>
       </div>${transicao}
-      <div class="notice info">Comparação simples dos valores destacados. Hoje ICMS, PIS e COFINS estão embutidos no preço; CBS e IBS são cobrados "por fora", sobre o valor sem esses tributos. Créditos e regime de apuração (Lucro Real/Presumido) não entram nesta conta.</div>`;
+      <div class="notice info">Comparação simples dos valores destacados. Hoje ICMS, PIS e COFINS estão embutidos no preço; CBS e IBS são cobrados "por fora", sobre o valor sem esses tributos. Créditos e regime de apuração não entram nesta conta; para IRPJ/CSLL do Lucro Presumido use a seção no fim da página.</div>`;
   }
 
   $('#tiles').innerHTML = `
@@ -784,6 +809,56 @@ $('#data').onchange = async ()=>{ atualizarAliqUI(); await carregarClassificacoe
   }catch(e){
     $('#msgApi').innerHTML = `<div class="notice err">Não consegui falar com a calculadora (${esc(e.message)}). Abra esta página pelo INICIAR.bat, com a janela preta aberta.</div>`;
   }
+})();
+/* ===== IRPJ/CSLL Lucro Presumido (LC 224/2025) ===== */
+(function(){
+  const LP = window.LucroPresumido; if (!LP) return;
+  const tb = $('#lpTab tbody');
+  const opts = Object.entries(LP.ATIVIDADES).map(([k,a])=>`<option value="${k}">${esc(a.nome)} · IRPJ ${fmtPct(a.irpj)} / CSLL ${fmtPct(a.csll)}</option>`).join('');
+  function addLinha(tipo='comercio', rec=[]){
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td><select class="lpTipo">${opts}</select></td>` +
+      [0,1,2,3].map(t=>`<td><input type="number" step="0.01" min="0" class="lpRec" value="${rec[t]??''}"></td>`).join('') +
+      `<td><button type="button" class="link danger">Remover</button></td>`;
+    tr.querySelector('.lpTipo').value = tipo;
+    tr.querySelector('button').onclick = ()=>{ tr.remove(); };
+    tb.appendChild(tr);
+  }
+  addLinha();
+  $('#lpAdd').onclick = ()=>addLinha('servicos');
+  $('#lpCalc').onclick = ()=>{
+    const ativos = [...document.querySelectorAll('#lpAtivos input')].map(i=>i.checked);
+    const atividades = [...tb.querySelectorAll('tr')].map(tr=>({ tipo: tr.querySelector('.lpTipo').value,
+      receitas: [...tr.querySelectorAll('.lpRec')].map(i=>Number(i.value)||0) }));
+    const outrasReceitas = [...document.querySelectorAll('.lpOutra')].map(i=>Number(i.value)||0);
+    const r = LP.calcular({ ano:Number($('#lpAno').value), trimestresAtivos:ativos, atividades, outrasReceitas });
+    const q = r.trimestres.filter(x=>x.ativo);
+    const linha = (nome, k, cls='') => `<tr class="${cls}"><td>${nome}</td>${q.map(x=>`<td>${fmt(x[k])}</td>`).join('')}<td>${fmt(q.reduce((s,x)=>s+(x[k]||0),0))}</td></tr>`;
+    const aj = r.ajusteUltimoTrimestre;
+    $('#lpRes').innerHTML = `
+      <div class="tiles">
+        <div class="tile"><div class="k">IRPJ no ano</div><div class="v">R$ ${fmt(r.totais.irpj)}</div><div class="s">sem a LC 224: R$ ${fmt(r.totais.irpjSemLC224)}</div></div>
+        <div class="tile"><div class="k">CSLL no ano</div><div class="v">R$ ${fmt(r.totais.csll)}</div><div class="s">sem a LC 224: R$ ${fmt(r.totais.csllSemLC224)}</div></div>
+        <div class="tile total"><div class="k">Aumento pela LC 224</div><div class="v ${r.totais.aumento>0?'up':''}">R$ ${fmt(r.totais.aumento)}</div><div class="s">limite anual IRPJ R$ ${fmt(r.limiteAnualIrpj)} · CSLL R$ ${fmt(r.limiteAnualCsll)}</div></div>
+      </div>
+      <div class="tbl"><table>
+        <thead><tr><th></th>${q.map(x=>`<th>${x.trimestre}º tri</th>`).join('')}<th>Ano</th></tr></thead>
+        <tbody>
+          ${linha('Receita bruta (presunção)','receitaBruta')}
+          ${linha('Receita acima do limite · IRPJ','excessoIrpj')}
+          ${linha('Receita acima do limite · CSLL','excessoCsll')}
+          ${linha('Base presumida IRPJ','baseIrpj')}
+          ${linha('  dos quais acréscimo LC 224','acrescimoBaseIrpj')}
+          ${linha('Base presumida CSLL','baseCsll')}
+          ${linha('  dos quais acréscimo LC 224','acrescimoBaseCsll')}
+          ${linha('IRPJ (15% + adicional 10%)','irpj')}
+          ${linha('CSLL (9%)','csll')}
+          ${linha('IRPJ a pagar no trimestre','irpjAPagar')}
+          ${linha('CSLL a pagar no trimestre','csllAPagar')}
+        </tbody></table></div>
+      ${(aj.irpj||aj.csll)?`<div class="notice warn" style="margin-top:10px">Acerto anual no último trimestre: IRPJ ${aj.irpj<0?'−':'+'}R$ ${fmt(Math.abs(aj.irpj))} e CSLL ${aj.csll<0?'−':'+'}R$ ${fmt(Math.abs(aj.csll))} em relação ao que foi pago nos trimestres anteriores. Se o valor a pagar ficar negativo, a diferença pode ser restituída ou compensada (IN RFB 2.305, art. 15, §§ 7º e 8º).</div>`:''}
+      <div class="notice info" style="margin-top:10px">Estimativa. Não considera deduções (incentivos, IRRF e CSRF retidos), o percentual de 16% para pequenos prestadores de serviço nem regras de atividades específicas (instituições financeiras, factoring, imobiliárias). Com mais de uma atividade, o excesso é dividido pela participação de cada uma na receita do trimestre.</div>`;
+  };
 })();
 </script>
 </body>
